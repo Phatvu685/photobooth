@@ -139,7 +139,25 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     []
   );
 
-  // Capture maximum-resolution (up to 4K UHD / native sensor) photo and send to Studio Desktop
+  // Guarantee JPEG base64 stays under Supabase Realtime Broadcast's ~250KB message limit
+  const encodeForRealtime = (srcCanvas: HTMLCanvasElement, maxChars = 175000): string => {
+    for (const q of [0.82, 0.7, 0.58, 0.46]) {
+      const url = srcCanvas.toDataURL('image/jpeg', q);
+      if (url.length <= maxChars) return url;
+    }
+    const scale = 0.72;
+    const small = document.createElement('canvas');
+    small.width = Math.max(320, Math.round(srcCanvas.width * scale));
+    small.height = Math.max(320, Math.round(srcCanvas.height * scale));
+    const sCtx = small.getContext('2d');
+    if (sCtx) {
+      sCtx.drawImage(srcCanvas, 0, 0, small.width, small.height);
+      return small.toDataURL('image/jpeg', 0.58);
+    }
+    return srcCanvas.toDataURL('image/jpeg', 0.42);
+  };
+
+  // Capture photo from phone and send reliably to Studio Desktop (works on Vercel Supabase Realtime & Local!)
   const snapAndSendPhoto = useCallback(async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
@@ -147,41 +165,31 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     setFlash(true);
     setTimeout(() => setFlash(false), 320);
 
-    let sourceBitmap: ImageBitmap | null = null;
-    try {
-      const track = streamRef.current?.getVideoTracks()?.[0];
-      const ImageCaptureCtor = (
-        window as unknown as {
-          ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> };
-        }
-      ).ImageCapture;
-      if (track && ImageCaptureCtor) {
-        const ic = new ImageCaptureCtor(track);
-        const photoBlob = await ic.takePhoto();
-        sourceBitmap = await createImageBitmap(photoBlob);
-      }
-    } catch {
-      sourceBitmap = null;
+    // Fast path: when WebRTC live stream is connected to Studio PC, send a tiny <100B shutter signal
+    // so Studio PC snaps instantaneously directly from its live HD stream / AI canvas (keeps AI Beauty + AR Filter!)
+    if (pcRef.current?.connectionState === 'connected') {
+      await postSignal('photo-captured', {
+        triggerHostSnap: true,
+        ts: Date.now(),
+      });
+      setShotCount((c) => c + 1);
+      return;
     }
 
-    const srcW = sourceBitmap ? sourceBitmap.width : video.videoWidth || 1920;
-    const srcH = sourceBitmap ? sourceBitmap.height : video.videoHeight || 1080;
+    const srcW = video.videoWidth || 1280;
+    const srcH = video.videoHeight || 960;
     const z = Math.max(1, zoomRef.current);
     const cropW = srcW / z;
     const cropH = srcH / z;
     const cropX = (srcW - cropW) / 2;
     const cropY = (srcH - cropH) / 2;
 
-    // Preserve crisp high-res quality (max 2048px JPEG ~240KB so Supabase Realtime delivers in < 300ms)
-    const scale = Math.max(srcW, srcH) > 2048 ? 2048 / Math.max(srcW, srcH) : 1;
+    const scale = Math.max(srcW, srcH) > 1280 ? 1280 / Math.max(srcW, srcH) : 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(srcW * scale);
     canvas.height = Math.round(srcH * scale);
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      sourceBitmap?.close();
-      return;
-    }
+    if (!ctx) return;
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -189,19 +197,8 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       ctx.translate(canvas.width, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(
-      sourceBitmap || video,
-      cropX,
-      cropY,
-      cropW,
-      cropH,
-      0,
-      0,
-      canvas.width,
-      canvas.height
-    );
-    sourceBitmap?.close();
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
+    const dataUrl = encodeForRealtime(canvas);
 
     await postSignal('photo-captured', {
       dataUrl,
@@ -235,7 +232,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       setTimeout(() => setFlash(false), 260);
       try {
         const bitmap = await createImageBitmap(file);
-        const maxDim = 3840;
+        const maxDim = 1280;
         const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
         const w = Math.round(bitmap.width * scale);
         const h = Math.round(bitmap.height * scale);
@@ -247,7 +244,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(bitmap, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+          const dataUrl = encodeForRealtime(canvas);
           setLastSentThumb(dataUrl);
           setResolutionLabel(`${w}×${h}`);
 

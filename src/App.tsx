@@ -778,6 +778,7 @@ export function App() {
   // Keep latest studio metadata in a ref so changing aspectRatio / photoCount / style NEVER disconnects Phone Realtime!
   const studioMetaRef = useRef({ activeStyleId, aspectRatio, photoCount });
   studioMetaRef.current = { activeStyleId, aspectRatio, photoCount };
+  const captureSingleFrameRef = useRef<(() => CapturedPhoto) | null>(null);
 
   // Subscribe to Supabase Realtime + WebRTC signaling & captured photos from Phone Camera (/phone-camera?room=XXX)
   // Works on BOTH localhost AND Vercel production with zero PC/Phone app installation!
@@ -857,14 +858,26 @@ export function App() {
         }
       } else if (msg.type === 'photo-captured' && msg.payload) {
         setPhoneConnected(true);
-        const photoPayload = msg.payload as { dataUrl?: string };
+        const photoPayload = msg.payload as { dataUrl?: string; triggerHostSnap?: boolean };
+        const { activeStyleId: curStyle, aspectRatio: curRatio, photoCount: curCount } =
+          studioMetaRef.current;
+
+        if (photoPayload.triggerHostSnap && captureSingleFrameRef.current) {
+          const snapped = captureSingleFrameRef.current();
+          if (snapped?.dataUrl) {
+            setFlashActive(true);
+            setTimeout(() => setFlashActive(false), 380);
+            setPhotos((prev) => [...prev, snapped].slice(-Math.max(curCount, 6)));
+            appendToUserGallery([snapped]);
+            return;
+          }
+        }
+
         if (photoPayload.dataUrl) {
           const now = new Date();
           const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(
             now.getMinutes()
           ).padStart(2, '0')}`;
-          const { activeStyleId: curStyle, aspectRatio: curRatio, photoCount: curCount } =
-            studioMetaRef.current;
           const incoming: CapturedPhoto = {
             id: `phone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             dataUrl: photoPayload.dataUrl,
@@ -1401,6 +1414,8 @@ export function App() {
     }
     return phonePreviewUrl || null;
   }, [useRealWebcam, phonePreviewUrl]);
+
+  captureSingleFrameRef.current = captureSingleFrame;
 
   const triggerShutterFlash = useCallback(() => {
     setFlashActive(true);
