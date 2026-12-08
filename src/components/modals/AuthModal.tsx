@@ -307,6 +307,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setSubmitting(true);
     try {
+      // Pre-check whether Google provider is enabled on Supabase Auth so browser never hits raw 400 JSON page
+      const sbUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/+$/, '');
+      const sbKey = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) || '';
+      if (sbUrl && sbKey) {
+        const settingsRes = await fetch(`${sbUrl}/auth/v1/settings`, {
+          headers: { apikey: sbKey },
+        }).catch(() => null);
+        if (settingsRes?.ok) {
+          const settings = (await settingsRes.json()) as { external?: { google?: boolean } };
+          if (!settings.external?.google) {
+            setGoogleStep(true);
+            return;
+          }
+        }
+      }
+
       const { error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -314,7 +330,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         },
       });
       if (oauthErr) {
-        // If Google provider isn't enabled in Supabase Dashboard yet, gracefully show Gmail quick chooser
         setGoogleStep(true);
       }
     } catch {
