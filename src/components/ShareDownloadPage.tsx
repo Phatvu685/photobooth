@@ -37,13 +37,29 @@ export const ShareDownloadPage: React.FC<ShareDownloadPageProps> = ({ shareId })
   useEffect(() => {
     let cancelled = false;
     setError('');
-    fetch(`/api/share-album/${encodeURIComponent(shareId)}/meta`)
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error('Link ảnh không tồn tại hoặc phiên chụp trên máy chủ đã đóng.');
+    const fetchMeta = async (): Promise<SharedAlbumMeta> => {
+      // Try Vercel serverless endpoint (?id=...) first, then fallback to local dev endpoint (/:id/meta)
+      const endpoints = [
+        `/api/share-album?id=${encodeURIComponent(shareId)}`,
+        `/api/share-album/${encodeURIComponent(shareId)}/meta`,
+      ];
+      for (const ep of endpoints) {
+        try {
+          const res = await fetch(ep);
+          if (res.ok) {
+            const ct = res.headers.get('content-type') || '';
+            if (ct.includes('application/json')) {
+              return (await res.json()) as SharedAlbumMeta;
+            }
+          }
+        } catch {
+          // try next endpoint
         }
-        return (await res.json()) as SharedAlbumMeta;
-      })
+      }
+      throw new Error('Link ảnh không tồn tại hoặc đã hết hạn.');
+    };
+
+    fetchMeta()
       .then((data) => {
         if (cancelled) return;
         setMeta(data);
@@ -205,10 +221,14 @@ export const ShareDownloadPage: React.FC<ShareDownloadPageProps> = ({ shareId })
                     <span className="text-[10.5px] text-[#9A7188]">Chạm để tải riêng</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
-                    {meta.photoUrls.map((url, idx) => (
+                    {meta.photoUrls.map((url, idx) => {
+                      const dlHref = url.includes('supabase.co')
+                        ? `${url}?download=LumiBooth-${meta.id}-shot-${idx + 1}.jpg`
+                        : `${url}?download=1`;
+                      return (
                       <a
                         key={url}
-                        href={`${url}?download=1`}
+                        href={dlHref}
                         download={`LumiBooth-${meta.id}-shot-${idx + 1}.jpg`}
                         className="group relative rounded-xl overflow-hidden border border-[#EC72A8]/18 bg-[#FFF7FA] aspect-[4/3] block"
                       >
@@ -221,7 +241,8 @@ export const ShareDownloadPage: React.FC<ShareDownloadPageProps> = ({ shareId })
                           <Download className="h-2.5 w-2.5" /> #{idx + 1}
                         </span>
                       </a>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

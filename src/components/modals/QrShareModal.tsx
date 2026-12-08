@@ -27,6 +27,34 @@ interface QrShareModalProps {
 
 type QrMode = 'auto-page' | 'direct-file';
 
+function compressDataUrlForCloud(dataUrl: string, maxDim: number, quality = 0.88): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const w = img.naturalWidth || 1000;
+      const h = img.naturalHeight || 1000;
+      const scale = Math.min(1, maxDim / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export const QrShareModal: React.FC<QrShareModalProps> = ({
   open,
   onClose,
@@ -82,25 +110,37 @@ export const QrShareModal: React.FC<QrShareModalProps> = ({
         setStripPreview(stripDataUrl);
         onStripGenerated?.(stripDataUrl);
 
-        // Upload strip + up to 6 original photos to local dev share-album API
+        // Compress strip & original shots so upload is fast (< 1.5MB) and well within Vercel's 4.5MB API limit
+        const cloudStrip = await compressDataUrlForCloud(stripDataUrl, 1600, 0.9);
+        const cloudPhotos = await Promise.all(
+          photos.slice(0, 6).map((p) => compressDataUrlForCloud(p.dataUrl, 960, 0.8))
+        );
+
+        // Upload strip + original photos to /api/share-album (Vercel Supabase Storage or local dev server)
         const res = await fetch('/api/share-album', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            stripDataUrl,
+            stripDataUrl: cloudStrip,
             sessionName,
             templateName: activeTemplate?.name || 'LumiBooth Frame',
-            photos: photos.slice(0, 6).map((p) => p.dataUrl),
+            photos: cloudPhotos,
           }),
         });
 
-        const data = (await res.json()) as {
+        const rawText = await res.text();
+        let data: {
           ok?: boolean;
           id?: string;
           sharePageUrl?: string;
           directDownloadUrl?: string;
           error?: string;
-        };
+        } = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error(`Máy chủ chưa phản hồi JSON (${res.status}). Vui lòng thử lại sau giây lát.`);
+        }
 
         if (!res.ok || !data.ok || !data.sharePageUrl || !data.directDownloadUrl) {
           throw new Error(data.error || 'Không tạo được link tải ảnh.');
