@@ -1,0 +1,134 @@
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+
+export type PhoneBridgeRole = 'host' | 'phone';
+
+export interface PhoneBridgeSignal {
+  from: PhoneBridgeRole;
+  type:
+    | 'hello'
+    | 'offer'
+    | 'answer'
+    | 'ice'
+    | 'capture-request'
+    | 'photo-captured'
+    | 'preview-frame'
+    | 'set-zoom'
+    | 'studio-meta';
+  payload?: unknown;
+  ts: number;
+}
+
+export interface PhoneRoomConnection {
+  send: (type: PhoneBridgeSignal['type'], payload?: unknown) => Promise<void>;
+  close: () => void;
+  transport: 'supabase-realtime' | 'local-http';
+}
+
+export const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ],
+};
+
+/**
+ * Subscribe to a Phone <-> Studio pairing room.
+ * - Uses Supabase Realtime Broadcast when configured (works on Vercel & anywhere over 4G/Wi-Fi!).
+ * - Falls back to local Vite dev /api/phone-bridge HTTP polling when offline/unconfigured.
+ */
+export function connectPhoneRoom(
+  roomId: string,
+  role: PhoneBridgeRole,
+  onSignal: (msg: PhoneBridgeSignal) => void
+): PhoneRoomConnection {
+  const safeRoom = roomId.trim() || 'LB-STUDIO';
+
+  if (supabase && isSupabaseConfigured) {
+    let channel: RealtimeChannel | null = supabase.channel(`lumibooth-cam-${safeRoom}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+      },
+    });
+
+    channel
+      .on('broadcast', { event: 'signal' }, ({ payload }) => {
+        const msg = payload as PhoneBridgeSignal | undefined;
+        if (!msg || msg.from === role) return;
+        onSignal(msg);
+      })
+      .subscribe();
+
+    return {
+      transport: 'supabase-realtime',
+      send: async (type, payload = null) => {
+        if (!channel) return;
+        const msg: PhoneBridgeSignal = { from: role, type, payload, ts: Date.now() };
+        try {
+          await channel.send({
+            type: 'broadcast',
+            event: 'signal',
+            payload: msg,
+          });
+        } catch {
+          // ignore transient network error
+        }
+      },
+      close: () => {
+        if (channel && supabase) {
+          void supabase.removeChannel(channel);
+          channel = null;
+        }
+      },
+    };
+  }
+
+  // Fallback: local Vite dev HTTP bridge
+  let lastId = 0;
+  let stopped = false;
+  let inFlight = false;
+
+  const timer = window.setInterval(async () => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    try {
+      const resp = await fetch(
+        `/api/phone-bridge/poll?room=${encodeURIComponent(safeRoom)}&role=${role}&since=${lastId}`
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          messages?: (PhoneBridgeSignal & { id: number })[];
+          lastId?: number;
+        };
+        if (typeof data.lastId === 'number') lastId = data.lastId;
+        for (const m of data.messages || []) {
+          onSignal(m);
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      inFlight = false;
+    }
+  }, 450);
+
+  return {
+    transport: 'local-http',
+    send: async (type, payload = null) => {
+      try {
+        await fetch(`/api/phone-bridge/signal?room=${encodeURIComponent(safeRoom)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: role, type, payload }),
+        });
+      } catch {
+        // ignore
+      }
+    },
+    close: () => {
+      stopped = true;
+      window.clearInterval(timer);
+    },
+  };
+}

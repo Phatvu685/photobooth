@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #FFF1F6;
+    --bg-cream: #FFFBF9;
+    --surface-card: rgba(255, 255, 255, 0.94);
+    --pink-50: #FFF5F9;
+    --pink-100: #FFE6F0;
+    --pink-200: #FCCCE0;
+    --pink-400: #F48BB8;
+    --pink-500: #EC72A8;
+    --pink-600: #D64E8B;
+    --peach-100: #FFF0E8;
+    --ink-900: #3D2232;
+    --ink-600: #785368;
+    --ink-400: #A37F93;
+  }
+
+  body {
+    font-family: 'Be Vietnam Pro', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #FFF1F6;
+    background-image:
+      radial-gradient(circle at 8% 8%, rgba(255, 198, 224, 0.62), transparent 36%),
+      radial-gradient(circle at 92% 10%, rgba(255, 218, 206, 0.58), transparent 36%),
+      radial-gradient(circle at 50% 50%, rgba(255, 253, 254, 0.65), transparent 48%),
+      radial-gradient(circle at 16% 90%, rgba(255, 208, 228, 0.55), transparent 38%),
+      radial-gradient(circle at 88% 92%, rgba(253, 196, 220, 0.55), transparent 38%),
+      url("data:image/svg+xml,%3Csvg width='180' height='180' viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cpath d='M32 22 Q32 30 40 30 Q32 30 32 38 Q32 30 24 30 Q32 30 32 22 Z' fill='%23F286B8' fill-opacity='0.24'/%3E%3Cpath d='M132 38 A10 10 0 1 1 122 28 A7.5 7.5 0 1 0 132 38 Z' fill='%23F6A2B8' fill-opacity='0.22'/%3E%3Cpath d='M144 126 c-3-4.2-9-2-9 3 0 4.2 5 7.2 9 10.2 4-3 9-6 9-10.2 0-5-6-7.2-9-3z' fill='%23EE7EB0' fill-opacity='0.26'/%3E%3Cpath d='M58 134 Q58 139 63 139 Q58 139 58 144 Q58 139 53 139 Q58 139 58 134 Z' fill='%23F59BC4' fill-opacity='0.28'/%3E%3Ccircle cx='96' cy='84' r='2.4' fill='%23F497C0' fill-opacity='0.28'/%3E%3Ccircle cx='22' cy='96' r='2' fill='%23F7B09E' fill-opacity='0.28'/%3E%3Ccircle cx='158' cy='76' r='2' fill='%23F286B8' fill-opacity='0.25'/%3E%3C/g%3E%3C/svg%3E");
+    background-attachment: fixed;
+    color: #3D2232;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, sans-serif;
+  }
+
+  .font-script {
+    font-family: 'Dancing Script', cursive;
+  }
+}
+
+/* Floating Pastel Pink Luxury Glass Cards */
+.studio-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 248, 251, 0.92) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 1) inset,
+    0 0 0 1px rgba(236, 114, 168, 0.14),
+    0 16px 36px -16px rgba(226, 98, 155, 0.2);
+}
+
+.studio-card-hover {
+  transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.studio-card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 1) inset,
+    0 0 0 1px rgba(236, 114, 168, 0.3),
+    0 20px 40px -16px rgba(226, 98, 155, 0.28);
+}
+
+.cute-dots-bg {
+  background-image: radial-gradient(rgba(236, 114, 168, 0.22) 1.3px, transparent 1.3px);
+  background-size: 16px 16px;
+}
+
+.lavender-gradient {
+  background: linear-gradient(135deg, #EC6FA7 0%, #F48FBC 55%, #F9B2C4 100%);
+}
+
+.lavender-pill-active {
+  background: linear-gradient(135deg, #EB6CA5 0%, #F48EBB 60%, #F8B0C4 100%);
+  box-shadow: 0 8px 20px -6px rgba(235, 108, 165, 0.48);
+}
+
+.bunny-shutter-btn {
+  background: linear-gradient(135deg, #E865A0 0%, #F48BB8 52%, #F9B4C6 100%);
+  box-shadow:
+    0 14px 30px -6px rgba(232, 101, 160, 0.52),
+    0 0 0 4px rgba(255, 255, 255, 0.98),
+    0 0 0 8px rgba(244, 139, 184, 0.26);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+
+.bunny-shutter-btn:hover {
+  transform: scale(1.055);
+  box-shadow:
+    0 18px 36px -6px rgba(232, 101, 160, 0.62),
+    0 0 0 4px rgba(255, 255, 255, 1),
+    0 0 0 10px rgba(249, 180, 198, 0.34);
+}
+
+.bunny-shutter-btn:active {
+  transform: scale(0.95);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(236, 114, 168, 0.28);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 114, 168, 0.48);
+}
+
+@keyframes flash-burst {
+  0% { opacity: 0.92; }
+  100% { opacity: 0; }
+}
+
+.animate-flash {
+  animation: flash-burst 420ms ease-out forwards;
+}
+
+@keyframes countdown-pop {
+  0% { transform: scale(0.72); opacity: 0; }
+  30% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.animate-countdown {
+  animation: countdown-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes gentle-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.animate-float-slow {
+  animation: gentle-float 4.2s ease-in-out infinite;
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.5; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.14); }
+}
+
+.animate-twinkle {
+  animation: twinkle 2.8s ease-in-out infinite;
+}
+
+@keyframes orb-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.58;
+  }
+  50% {
+    transform: translate3d(18px, -14px, 0) scale(1.1);
+    opacity: 0.85;
+  }
+}
+
+.animate-orb-drift {
+  animation: orb-drift 7.5s ease-in-out infinite;
+}
+
+@keyframes lumi-sheen-sweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(230%) skewX(-18deg);
+  }
+}
+
+.lumi-dream-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lumi-dream-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-130%) skewX(-18deg);
+}
+
+.lumi-dream-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 22px 48px -18px rgba(236, 101, 169, 0.45), 0 0 24px rgba(255, 198, 226, 0.5);
+}
+
+.lumi-dream-card:hover::after {
+  animation: lumi-sheen-sweep 1.05s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-twinkle,
+  .animate-orb-drift,
+  .animate-countdown,
+  .animate-flash,
+  .animate-ping,
+  .animate-pulse,
+  .lumi-dream-card:hover::after {
+    animation: none !important;
+  }
+}
