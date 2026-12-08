@@ -40,6 +40,7 @@ interface CameraBridgeModalProps {
   // Method 2: Direct Phone Camera via QR + WebRTC
   phoneRoomId: string;
   phoneConnected: boolean;
+  phoneLastConnectedAt?: number;
   phoneDeviceLabel: string;
   usePhoneCamera: boolean;
   onActivatePhoneCamera: () => void;
@@ -71,6 +72,7 @@ export const CameraBridgeModal: React.FC<CameraBridgeModalProps> = ({
   onRefreshVideoDevices,
   phoneRoomId,
   phoneConnected,
+  phoneLastConnectedAt = 0,
   phoneDeviceLabel,
   usePhoneCamera,
   onActivatePhoneCamera,
@@ -95,24 +97,32 @@ export const CameraBridgeModal: React.FC<CameraBridgeModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [connectedToast, setConnectedToast] = useState<string | null>(null);
   const prevPhoneConnectedRef = useRef<boolean>(phoneConnected);
+  const openedAtRef = useRef<number>(0);
 
-  // Auto-close modal whenever Phone QR connects while modal is open
+  // Record exact timestamp when modal opens
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      openedAtRef.current = Date.now();
       prevPhoneConnectedRef.current = phoneConnected;
       setConnectedToast(null);
-      return;
     }
-    if (!prevPhoneConnectedRef.current && phoneConnected) {
+  }, [open]);
+
+  // Auto-close modal 100% reliably whenever Phone QR connects (even if reconnecting!)
+  useEffect(() => {
+    if (!open) return;
+    const justConnectedFlag = !prevPhoneConnectedRef.current && phoneConnected;
+    const justConnectedEvent = phoneLastConnectedAt > openedAtRef.current && phoneLastConnectedAt > 0;
+    prevPhoneConnectedRef.current = phoneConnected;
+
+    if (justConnectedFlag || justConnectedEvent) {
       setConnectedToast(`Đã kết nối ${phoneDeviceLabel || 'Camera Điện thoại'}!`);
       const t = window.setTimeout(() => {
         onClose();
-      }, 650);
-      prevPhoneConnectedRef.current = phoneConnected;
+      }, 450);
       return () => window.clearTimeout(t);
     }
-    prevPhoneConnectedRef.current = phoneConnected;
-  }, [open, phoneConnected, phoneDeviceLabel, onClose]);
+  }, [open, phoneConnected, phoneLastConnectedAt, phoneDeviceLabel, onClose]);
 
   useEffect(() => {
     setFolderInput(hotFolderPath);

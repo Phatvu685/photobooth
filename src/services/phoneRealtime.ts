@@ -48,9 +48,28 @@ export function connectPhoneRoom(
   if (supabase && isSupabaseConfigured) {
     let channel: RealtimeChannel | null = supabase.channel(`lumibooth-cam-${safeRoom}`, {
       config: {
-        broadcast: { self: false, ack: false },
+        broadcast: { self: false, ack: true },
       },
     });
+    let subscribed = false;
+    const pendingQueue: PhoneBridgeSignal[] = [];
+
+    const flushQueue = async () => {
+      if (!channel || !subscribed) return;
+      while (pendingQueue.length > 0 && channel && subscribed) {
+        const nextMsg = pendingQueue.shift();
+        if (!nextMsg) break;
+        try {
+          await channel.send({
+            type: 'broadcast',
+            event: 'signal',
+            payload: nextMsg,
+          });
+        } catch {
+          // ignore transient network error
+        }
+      }
+    };
 
     channel
       .on('broadcast', { event: 'signal' }, ({ payload }) => {
@@ -58,13 +77,23 @@ export function connectPhoneRoom(
         if (!msg || msg.from === role) return;
         onSignal(msg);
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          subscribed = true;
+          void flushQueue();
+        }
+      });
 
     return {
       transport: 'supabase-realtime',
       send: async (type, payload = null) => {
         if (!channel) return;
         const msg: PhoneBridgeSignal = { from: role, type, payload, ts: Date.now() };
+        if (!subscribed) {
+          pendingQueue.push(msg);
+          if (pendingQueue.length > 20) pendingQueue.shift();
+          return;
+        }
         try {
           await channel.send({
             type: 'broadcast',
@@ -76,6 +105,8 @@ export function connectPhoneRoom(
         }
       },
       close: () => {
+        subscribed = false;
+        pendingQueue.length = 0;
         if (channel && supabase) {
           void supabase.removeChannel(channel);
           channel = null;

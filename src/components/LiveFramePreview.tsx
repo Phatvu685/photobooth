@@ -19,6 +19,7 @@ interface LiveFramePreviewProps {
   onOpenStripModal: () => void;
   onDownloadLatest: () => void;
   onOpenQrShare: () => void;
+  onClearPhotos: () => void;
 }
 
 const SlotLiveVideo: React.FC<{
@@ -105,6 +106,7 @@ export const LiveFramePreview: React.FC<LiveFramePreviewProps> = ({
   onOpenStripModal,
   onDownloadLatest,
   onOpenQrShare,
+  onClearPhotos,
 }) => {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
@@ -167,9 +169,22 @@ export const LiveFramePreview: React.FC<LiveFramePreviewProps> = ({
             <div className="text-[10.5px] text-[#916C80] truncate">{template.name}</div>
           </div>
         </div>
-        <span className="rounded-full bg-[#FFF0F6] border border-[#EC72A8]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#CE4785] shrink-0">
-          {filledCount}/{slots.length} ảnh
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {photos.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearPhotos}
+              title="Xóa ảnh trong khung để chụp khung mới (ảnh cũ vẫn giữ trong Thư viện)"
+              className="inline-flex items-center gap-1 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-600 transition cursor-pointer"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              <span>Chụp mới</span>
+            </button>
+          )}
+          <span className="rounded-full bg-[#FFF0F6] border border-[#EC72A8]/20 px-2 py-0.5 text-[10px] font-extrabold text-[#CE4785]">
+            {filledCount}/{slots.length} ảnh
+          </span>
+        </div>
       </div>
 
       {/* Live Auto-Fill Frame Canvas (Dynamically preserves exact frame aspect ratio — zero stretching) */}
@@ -326,6 +341,18 @@ export const LiveFramePreview: React.FC<LiveFramePreviewProps> = ({
           );
         })()}
       </div>
+
+      {/* Clear & Start New Frame Banner when current frame is complete */}
+      {filledCount >= slots.length && slots.length > 0 && (
+        <button
+          type="button"
+          onClick={onClearPhotos}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FFF0F6] to-[#F4ECFF] hover:from-[#FFE3F0] hover:to-[#EADFFF] border border-[#EC72A8]/25 py-1.5 px-2.5 text-[11px] font-bold text-[#B94680] transition cursor-pointer"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>Xóa khung (Clear) • Chụp khung mới</span>
+        </button>
+      )}
 
       {/* Footer Quick Actions */}
       <div className="grid grid-cols-2 gap-1.5 pt-0.5">

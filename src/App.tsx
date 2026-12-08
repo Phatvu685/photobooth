@@ -210,6 +210,7 @@ export function App() {
     }
   });
   const [phoneConnected, setPhoneConnected] = useState(false);
+  const [phoneLastConnectedAt, setPhoneLastConnectedAt] = useState(0);
   const [phoneDeviceLabel, setPhoneDeviceLabel] = useState('Camera Điện thoại');
   const [usePhoneCamera, setUsePhoneCamera] = useState(false);
   const [phonePreviewUrl, setPhonePreviewUrl] = useState<string | null>(null);
@@ -788,17 +789,22 @@ export function App() {
     const conn = connectPhoneRoom(phoneRoomId, 'host', async (msg) => {
       if (msg.type === 'hello' && msg.payload) {
         setPhoneConnected(true);
+        setPhoneLastConnectedAt(Date.now());
         const p = msg.payload as { deviceLabel?: string };
         if (p.deviceLabel) setPhoneDeviceLabel(p.deviceLabel);
       } else if (msg.type === 'preview-frame' && msg.payload) {
         const p = msg.payload as { dataUrl?: string; deviceLabel?: string };
         if (p.dataUrl) {
-          setPhoneConnected(true);
+          setPhoneConnected((prev) => {
+            if (!prev) setPhoneLastConnectedAt(Date.now());
+            return true;
+          });
           setPhonePreviewUrl(p.dataUrl);
           if (p.deviceLabel) setPhoneDeviceLabel(p.deviceLabel);
         }
       } else if (msg.type === 'offer' && msg.payload) {
         setPhoneConnected(true);
+        setPhoneLastConnectedAt(Date.now());
         const offerPayload = msg.payload as {
           sdp: RTCSessionDescriptionInit;
           deviceLabel?: string;
@@ -821,6 +827,7 @@ export function App() {
             phoneStreamRef.current = remoteStream;
             setActiveWebcamStream(remoteStream);
             setPhoneConnected(true);
+            setPhoneLastConnectedAt(Date.now());
             setUsePhoneCamera(true);
             setUseRealWebcam(true);
             setIsLiveView(true);
@@ -862,17 +869,35 @@ export function App() {
         const { activeStyleId: curStyle, aspectRatio: curRatio, photoCount: curCount } =
           studioMetaRef.current;
 
-        if (photoPayload.triggerHostSnap && captureSingleFrameRef.current) {
+        const appendIncomingShot = (shot: CapturedPhoto) => {
+          setFlashActive(true);
+          setTimeout(() => setFlashActive(false), 380);
+          setPhotos((prev) => {
+            // If current frame is already full, start a fresh frame automatically!
+            if (prev.length >= curCount) {
+              return [shot];
+            }
+            return [...prev, shot];
+          });
+          appendToUserGallery([shot]);
+        };
+
+        // Prefer HD host capture from live WebRTC / AI canvas ONLY when live video is actually playing
+        if (
+          photoPayload.triggerHostSnap &&
+          captureSingleFrameRef.current &&
+          videoRef.current &&
+          videoRef.current.readyState >= 2 &&
+          videoRef.current.videoWidth > 0
+        ) {
           const snapped = captureSingleFrameRef.current();
           if (snapped?.dataUrl) {
-            setFlashActive(true);
-            setTimeout(() => setFlashActive(false), 380);
-            setPhotos((prev) => [...prev, snapped].slice(-Math.max(curCount, 6)));
-            appendToUserGallery([snapped]);
+            appendIncomingShot(snapped);
             return;
           }
         }
 
+        // Guaranteed fallback: use the compact <95KB snapshot sent directly from the phone
         if (photoPayload.dataUrl) {
           const now = new Date();
           const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(
@@ -886,10 +911,7 @@ export function App() {
             aspectRatio: curRatio,
             label: 'Ảnh Điện thoại',
           };
-          setFlashActive(true);
-          setTimeout(() => setFlashActive(false), 380);
-          setPhotos((prev) => [...prev, incoming].slice(-Math.max(curCount, 6)));
-          appendToUserGallery([incoming]);
+          appendIncomingShot(incoming);
         }
       }
     });
@@ -1793,6 +1815,7 @@ export function App() {
                       onOpenStripModal={() => setStripModalOpen(true)}
                       onDownloadLatest={handleDownloadLatest}
                       onOpenQrShare={() => setQrModalOpen(true)}
+                      onClearPhotos={() => setPhotos([])}
                     />
                   }
               />
@@ -1889,6 +1912,7 @@ export function App() {
         onRefreshVideoDevices={handleRefreshVideoDevices}
         phoneRoomId={phoneRoomId}
         phoneConnected={phoneConnected}
+        phoneLastConnectedAt={phoneLastConnectedAt}
         phoneDeviceLabel={phoneDeviceLabel}
         usePhoneCamera={usePhoneCamera}
         onActivatePhoneCamera={() => {

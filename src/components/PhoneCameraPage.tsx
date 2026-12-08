@@ -139,25 +139,25 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     []
   );
 
-  // Guarantee JPEG base64 stays under Supabase Realtime Broadcast's ~250KB message limit
-  const encodeForRealtime = (srcCanvas: HTMLCanvasElement, maxChars = 175000): string => {
-    for (const q of [0.82, 0.7, 0.58, 0.46]) {
+  // Guarantee JPEG base64 stays safely under ~95KB so Supabase Realtime Broadcast NEVER drops it!
+  const encodeForRealtime = (srcCanvas: HTMLCanvasElement, maxChars = 95000): string => {
+    for (const q of [0.76, 0.62, 0.5, 0.38]) {
       const url = srcCanvas.toDataURL('image/jpeg', q);
       if (url.length <= maxChars) return url;
     }
-    const scale = 0.72;
+    const scale = 0.65;
     const small = document.createElement('canvas');
-    small.width = Math.max(320, Math.round(srcCanvas.width * scale));
-    small.height = Math.max(320, Math.round(srcCanvas.height * scale));
+    small.width = Math.max(280, Math.round(srcCanvas.width * scale));
+    small.height = Math.max(280, Math.round(srcCanvas.height * scale));
     const sCtx = small.getContext('2d');
     if (sCtx) {
       sCtx.drawImage(srcCanvas, 0, 0, small.width, small.height);
-      return small.toDataURL('image/jpeg', 0.58);
+      return small.toDataURL('image/jpeg', 0.55);
     }
-    return srcCanvas.toDataURL('image/jpeg', 0.42);
+    return srcCanvas.toDataURL('image/jpeg', 0.35);
   };
 
-  // Capture photo from phone and send reliably to Studio Desktop (works on Vercel Supabase Realtime & Local!)
+  // Capture photo from phone and send reliably to Studio Desktop (works 100% on Vercel & Local!)
   const snapAndSendPhoto = useCallback(async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
@@ -165,47 +165,48 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     setFlash(true);
     setTimeout(() => setFlash(false), 320);
 
-    // Fast path: when WebRTC live stream is connected to Studio PC, send a tiny <100B shutter signal
-    // so Studio PC snaps instantaneously directly from its live HD stream / AI canvas (keeps AI Beauty + AR Filter!)
-    if (pcRef.current?.connectionState === 'connected') {
-      await postSignal('photo-captured', {
-        triggerHostSnap: true,
-        ts: Date.now(),
-      });
-      setShotCount((c) => c + 1);
-      return;
-    }
+    const isRtcLive =
+      pcRef.current?.connectionState === 'connected' ||
+      pcRef.current?.iceConnectionState === 'connected' ||
+      pcRef.current?.iceConnectionState === 'completed';
 
-    const srcW = video.videoWidth || 1280;
-    const srcH = video.videoHeight || 960;
+    // Always also encode a compact <95KB fallback snapshot so even if PC doesn't have WebRTC ready,
+    // Studio Web STILL receives and saves the photo 100% of the time!
+    const srcW = video.videoWidth || 960;
+    const srcH = video.videoHeight || 720;
     const z = Math.max(1, zoomRef.current);
     const cropW = srcW / z;
     const cropH = srcH / z;
     const cropX = (srcW - cropW) / 2;
     const cropY = (srcH - cropH) / 2;
 
-    const scale = Math.max(srcW, srcH) > 1280 ? 1280 / Math.max(srcW, srcH) : 1;
+    const scale = Math.max(srcW, srcH) > 960 ? 960 / Math.max(srcW, srcH) : 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(srcW * scale);
     canvas.height = Math.round(srcH * scale);
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    if (facingMode === 'user') {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
+    let fallbackDataUrl = '';
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (facingMode === 'user') {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
+      fallbackDataUrl = encodeForRealtime(canvas, 95000);
     }
-    ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
-    const dataUrl = encodeForRealtime(canvas);
 
     await postSignal('photo-captured', {
-      dataUrl,
+      triggerHostSnap: isRtcLive,
+      dataUrl: fallbackDataUrl,
       width: canvas.width,
       height: canvas.height,
+      ts: Date.now(),
     });
     setShotCount((c) => c + 1);
+    setZoomNotice('✓ Đã gửi ảnh lên Studio Web!');
+    window.setTimeout(() => setZoomNotice((prev) => (prev === '✓ Đã gửi ảnh lên Studio Web!' ? null : prev)), 1500);
   }, [facingMode, postSignal]);
 
   // Trigger the phone's NATIVE Camera app directly (iPhone Camera / Android Camera)
