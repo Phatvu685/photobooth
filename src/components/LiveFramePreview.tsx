@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, ChevronDown, Download, Expand, Layers, QrCode, RotateCcw } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronDown, Download, Expand, FolderHeart, Layers, Loader2, QrCode, RotateCcw } from 'lucide-react';
 import type { CapturedPhoto, FrameSlotRect, FrameTemplate, StylePreset } from '../types/studio';
 import { buildLiveBeautyCssFilter, type LiveBeautyConfig } from '../utils/aiPhotoFx';
 
@@ -20,6 +20,7 @@ interface LiveFramePreviewProps {
   onDownloadLatest: () => void;
   onOpenQrShare: () => void;
   onClearPhotos: () => void;
+  onSaveAndClearFrame: () => Promise<void>;
 }
 
 const SlotLiveVideo: React.FC<{
@@ -107,8 +108,11 @@ export const LiveFramePreview: React.FC<LiveFramePreviewProps> = ({
   onDownloadLatest,
   onOpenQrShare,
   onClearPhotos,
+  onSaveAndClearFrame,
 }) => {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const [savingAndClearing, setSavingAndClearing] = useState(false);
+  const [savedBanner, setSavedBanner] = useState(false);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -342,16 +346,41 @@ export const LiveFramePreview: React.FC<LiveFramePreviewProps> = ({
         })()}
       </div>
 
-      {/* Clear & Start New Frame Banner when current frame is complete */}
+      {/* Save to Collection & Clear Frame button when current frame is complete */}
       {filledCount >= slots.length && slots.length > 0 && (
         <button
           type="button"
-          onClick={onClearPhotos}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FFF0F6] to-[#F4ECFF] hover:from-[#FFE3F0] hover:to-[#EADFFF] border border-[#EC72A8]/25 py-1.5 px-2.5 text-[11px] font-bold text-[#B94680] transition cursor-pointer"
+          disabled={savingAndClearing}
+          onClick={async () => {
+            setSavingAndClearing(true);
+            try {
+              await onSaveAndClearFrame();
+              setSavedBanner(true);
+              window.setTimeout(() => setSavedBanner(false), 2800);
+            } finally {
+              setSavingAndClearing(false);
+            }
+          }}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#ECFDF5] to-[#F0FDF9] hover:from-[#DCFCE7] hover:to-[#CCFBF1] border border-[#10B981]/35 py-2 px-2.5 text-[11.5px] font-extrabold text-[#047857] transition cursor-pointer disabled:opacity-60 shadow-2xs"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Xóa khung (Clear) • Chụp khung mới</span>
+          {savingAndClearing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <FolderHeart className="h-3.5 w-3.5" />
+          )}
+          <span>
+            {savingAndClearing
+              ? 'Đang lưu vào Bộ sưu tập...'
+              : 'Lưu vào Bộ sưu tập & Chụp khung mới'}
+          </span>
         </button>
+      )}
+
+      {savedBanner && (
+        <div className="flex items-center justify-center gap-1.5 rounded-xl bg-[#ECFDF5] border border-[#10B981]/30 py-1.5 px-2.5 text-[11px] font-bold text-[#047857]">
+          <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981] shrink-0" />
+          <span>Đã lưu vào Bộ sưu tập! Sẵn sàng chụp khung mới</span>
+        </div>
       )}
 
       {/* Footer Quick Actions */}

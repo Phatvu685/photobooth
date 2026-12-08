@@ -1569,6 +1569,19 @@ export function App() {
     triggerDownload(stripUrl, `LumiBooth-${activeTemplate.layout}-${Date.now()}.png`);
   }, [photos, activeTemplate, activeStyle, saveStripToUserCollection]);
 
+  const handleSaveAndClearFrame = useCallback(async () => {
+    if (photos.length === 0) return;
+    const stripUrl = await renderPhotostripDataUrl({
+      photos,
+      template: activeTemplate,
+      style: activeStyle,
+    });
+    if (stripUrl) {
+      saveStripToUserCollection(stripUrl);
+    }
+    setPhotos([]);
+  }, [photos, activeTemplate, activeStyle, saveStripToUserCollection]);
+
   // Dedicated QR Auto-Download Album Page (/?share=LB-XXXXX)
   if (shareAlbumId) {
     return <ShareDownloadPage shareId={shareAlbumId} />;
@@ -1816,6 +1829,7 @@ export function App() {
                       onDownloadLatest={handleDownloadLatest}
                       onOpenQrShare={() => setQrModalOpen(true)}
                       onClearPhotos={() => setPhotos([])}
+                      onSaveAndClearFrame={handleSaveAndClearFrame}
                     />
                   }
               />
