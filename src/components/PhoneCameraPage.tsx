@@ -159,7 +159,23 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     return srcCanvas.toDataURL('image/jpeg', 0.35);
   };
 
-  // Capture photo from phone and send reliably to Studio Desktop (works 100% on Vercel & Local!)
+  // Upload crisp 2K/4K HD photo to Cloud (/api/share-album) so Studio PC receives full sensor quality!
+  const uploadHdPhoneShot = async (hdDataUrl: string): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/share-album', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'phone-shot', photoDataUrl: hdDataUrl }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { ok?: boolean; photoUrl?: string };
+      return data.ok && data.photoUrl ? data.photoUrl : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Capture crisp HD/2K photo from phone and send reliably to Studio Desktop (works 100% on iPhone 14 Pro Max & all phones!)
   const snapAndSendPhoto = useCallback(async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
@@ -172,43 +188,83 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       pcRef.current?.iceConnectionState === 'connected' ||
       pcRef.current?.iceConnectionState === 'completed';
 
-    // Always also encode a compact <95KB fallback snapshot so even if PC doesn't have WebRTC ready,
-    // Studio Web STILL receives and saves the photo 100% of the time!
-    const srcW = video.videoWidth || 960;
-    const srcH = video.videoHeight || 720;
+    // Prefer native hardware still capture (12MP–48MP on iPhone/Android) when supported!
+    let sourceBitmap: ImageBitmap | null = null;
+    try {
+      const track = streamRef.current?.getVideoTracks()?.[0];
+      const ImageCaptureCtor = (
+        window as unknown as {
+          ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> };
+        }
+      ).ImageCapture;
+      if (track && ImageCaptureCtor) {
+        const ic = new ImageCaptureCtor(track);
+        const photoBlob = await ic.takePhoto();
+        sourceBitmap = await createImageBitmap(photoBlob);
+      }
+    } catch {
+      sourceBitmap = null;
+    }
+
+    const srcW = sourceBitmap ? sourceBitmap.width : video.videoWidth || 1920;
+    const srcH = sourceBitmap ? sourceBitmap.height : video.videoHeight || 1080;
     const z = Math.max(1, zoomRef.current);
     const cropW = srcW / z;
     const cropH = srcH / z;
     const cropX = (srcW - cropW) / 2;
     const cropY = (srcH - cropH) / 2;
 
-    const scale = Math.max(srcW, srcH) > 960 ? 960 / Math.max(srcW, srcH) : 1;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(srcW * scale);
-    canvas.height = Math.round(srcH * scale);
-    const ctx = canvas.getContext('2d');
+    // 1. Render crisp 2K/4K HD photo (up to 2400px, quality 0.93)
+    const hdScale = Math.max(srcW, srcH) > 2400 ? 2400 / Math.max(srcW, srcH) : 1;
+    const hdCanvas = document.createElement('canvas');
+    hdCanvas.width = Math.round(srcW * hdScale);
+    hdCanvas.height = Math.round(srcH * hdScale);
+    const hdCtx = hdCanvas.getContext('2d');
+    let hdPhotoUrl: string | null = null;
     let fallbackDataUrl = '';
-    if (ctx) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+    if (hdCtx) {
+      hdCtx.imageSmoothingEnabled = true;
+      hdCtx.imageSmoothingQuality = 'high';
       if (facingMode === 'user') {
-        ctx.translate(canvas.width, 0);
-        ctx.scale(-1, 1);
+        hdCtx.translate(hdCanvas.width, 0);
+        hdCtx.scale(-1, 1);
       }
-      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
-      fallbackDataUrl = encodeForRealtime(canvas, 95000);
+      hdCtx.drawImage(
+        sourceBitmap || video,
+        cropX,
+        cropY,
+        cropW,
+        cropH,
+        0,
+        0,
+        hdCanvas.width,
+        hdCanvas.height
+      );
+      const hdDataUrl = hdCanvas.toDataURL('image/jpeg', 0.93);
+      hdPhotoUrl = await uploadHdPhoneShot(hdDataUrl);
+      if (!hdPhotoUrl) {
+        fallbackDataUrl = encodeForRealtime(hdCanvas, 95000);
+      }
     }
+    sourceBitmap?.close();
+
+    const curAi = syncedAiRef.current;
+    const studioHasLiveAi =
+      curAi.liveBeauty.enabled || curAi.virtualBgId !== 'off' || curAi.arFilterId !== 'off';
 
     await postSignal('photo-captured', {
-      triggerHostSnap: isRtcLive,
-      dataUrl: fallbackDataUrl,
-      width: canvas.width,
-      height: canvas.height,
+      // Only snap from PC AI Canvas when Studio actually has live AI overlays on a live WebRTC feed;
+      // otherwise Studio saves the exact 2K/4K crystal-clear iPhone/Android cloud photo!
+      triggerHostSnap: isRtcLive && studioHasLiveAi,
+      photoUrl: hdPhotoUrl || undefined,
+      dataUrl: fallbackDataUrl || undefined,
+      width: hdCanvas.width,
+      height: hdCanvas.height,
       ts: Date.now(),
     });
     setShotCount((c) => c + 1);
-    setZoomNotice('✓ Đã gửi ảnh lên Studio Web!');
-    window.setTimeout(() => setZoomNotice((prev) => (prev === '✓ Đã gửi ảnh lên Studio Web!' ? null : prev)), 1500);
+    setZoomNotice(hdPhotoUrl ? '✓ Đã gửi ảnh HD sắc nét lên Studio!' : '✓ Đã gửi ảnh lên Studio Web!');
+    window.setTimeout(() => setZoomNotice(null), 1600);
   }, [facingMode, postSignal]);
 
   // Trigger the phone's NATIVE Camera app directly (iPhone Camera / Android Camera)
@@ -235,7 +291,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       setTimeout(() => setFlash(false), 260);
       try {
         const bitmap = await createImageBitmap(file);
-        const maxDim = 1280;
+        const maxDim = 2400;
         const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
         const w = Math.round(bitmap.width * scale);
         const h = Math.round(bitmap.height * scale);
@@ -247,12 +303,15 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(bitmap, 0, 0, w, h);
-          const dataUrl = encodeForRealtime(canvas);
-          setLastSentThumb(dataUrl);
-          setResolutionLabel(`${w}×${h}`);
+          const hdDataUrl = canvas.toDataURL('image/jpeg', 0.93);
+          const hdPhotoUrl = await uploadHdPhoneShot(hdDataUrl);
+          const fallbackUrl = hdPhotoUrl ? undefined : encodeForRealtime(canvas, 95000);
+          setLastSentThumb(hdDataUrl);
+          setResolutionLabel(`${w}×${h} HD`);
 
           await postSignal('photo-captured', {
-            dataUrl,
+            photoUrl: hdPhotoUrl || undefined,
+            dataUrl: fallbackUrl,
             width: w,
             height: h,
           });
@@ -330,21 +389,53 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
           setZoomNotice(null);
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            ...(ultraWideDeviceId
-              ? { deviceId: { exact: ultraWideDeviceId } }
-              : { facingMode: { ideal: facingMode } }),
-            width: { ideal: 3840 },
-            height: { ideal: 2160 },
-          },
-          audio: false,
-        });
+        // Adaptive Full HD 1080p stream: prevents iPhone Safari from choking on 4K WebRTC & dropping to 480p,
+        // while still falling back gracefully on older Android/iOS phones!
+        const deviceFilter = ultraWideDeviceId
+          ? { deviceId: { exact: ultraWideDeviceId } }
+          : { facingMode: { ideal: facingMode } };
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              ...deviceFilter,
+              width: { ideal: 1920, min: 1280 },
+              height: { ideal: 1080, min: 720 },
+              frameRate: { ideal: 30, max: 60 },
+            },
+            audio: false,
+          });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                ...deviceFilter,
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+              },
+              audio: false,
+            });
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: deviceFilter,
+              audio: false,
+            });
+          }
+        }
 
-        const settings = stream.getVideoTracks()[0]?.getSettings?.();
+        const primaryTrack = stream.getVideoTracks()[0];
+        if (primaryTrack && 'contentHint' in primaryTrack) {
+          try {
+            primaryTrack.contentHint = 'detail';
+          } catch {
+            // ignore unsupported contentHint
+          }
+        }
+
+        const settings = primaryTrack?.getSettings?.();
         if (settings?.width && settings?.height) {
           const maxSide = Math.max(settings.width, settings.height);
-          const tier = maxSide >= 3000 ? '4K UHD' : maxSide >= 1900 ? 'Full HD' : 'HD';
+          const tier = maxSide >= 3000 ? '4K UHD' : maxSide >= 1800 ? 'Full HD' : 'HD';
           setResolutionLabel(`${tier} • ${settings.width}×${settings.height}`);
         }
 
@@ -363,7 +454,26 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
         const pc = new RTCPeerConnection(RTC_CONFIG);
         pcRef.current = pc;
 
+        const boostVideoQuality = async () => {
+          for (const sender of pc.getSenders()) {
+            if (sender.track?.kind !== 'video') continue;
+            try {
+              const params = sender.getParameters();
+              if (!params.encodings || params.encodings.length === 0) {
+                params.encodings = [{}];
+              }
+              params.degradationPreference = 'maintain-resolution';
+              params.encodings[0].maxBitrate = 8_000_000; // 8 Mbps crystal-clear Full HD
+              params.encodings[0].scaleResolutionDownBy = 1;
+              await sender.setParameters(params);
+            } catch {
+              // ignore browser-specific parameter restrictions
+            }
+          }
+        };
+
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        void boostVideoQuality();
 
         pc.onicecandidate = (ev) => {
           if (ev.candidate) {
@@ -374,6 +484,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
         pc.onconnectionstatechange = () => {
           if (pc.connectionState === 'connected') {
             setStatus('connected');
+            void boostVideoQuality();
           }
         };
 
@@ -617,13 +728,14 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       const canvas = aiCanvasRef.current;
       if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
 
-      // Match canvas aspect to displayed phone viewport at crisp 640px max side
+      // Match canvas aspect to Retina phone display at crisp 1080p (never blurry 640p!)
       const rect = canvas.getBoundingClientRect();
-      const dispW = Math.max(240, Math.round(rect.width));
-      const dispH = Math.max(240, Math.round(rect.height));
-      const scale = Math.min(1, 640 / Math.max(dispW, dispH));
-      const targetW = Math.max(180, Math.round(dispW * scale));
-      const targetH = Math.max(180, Math.round(dispH * scale));
+      const dpr = Math.min(window.devicePixelRatio || 1.5, 2);
+      const dispW = Math.max(360, Math.round(rect.width * dpr));
+      const dispH = Math.max(360, Math.round(rect.height * dpr));
+      const scale = Math.min(1, 1080 / Math.max(dispW, dispH));
+      const targetW = Math.max(360, Math.round(dispW * scale));
+      const targetH = Math.max(360, Math.round(dispH * scale));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;

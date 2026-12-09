@@ -87,10 +87,30 @@ export default async function handler(req: Req, res: Res) {
     }
   }
 
-  // POST /api/share-album -> uploads Photostrip + original photos to Supabase Storage public bucket
+  // POST /api/share-album -> uploads Photostrip + original photos (or single HD phone capture) to Supabase Storage
   if (req.method === 'POST') {
     try {
       const body = await readBody(req);
+
+      // Fast HD single-photo upload for Phone Camera -> Studio PC (bypasses Realtime 250KB limit for crisp 2K/4K shots!)
+      if (body.mode === 'phone-shot' && typeof body.photoDataUrl === 'string') {
+        const dec = decodeDataUrl(body.photoDataUrl);
+        if (!dec) {
+          return sendJson(res, 400, { ok: false, error: 'Ảnh không hợp lệ.' });
+        }
+        const shotId = `shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const shotPath = `phone-shots/${shotId}.${dec.ext}`;
+        const { error: upErr } = await sb.storage.from(bucket).upload(shotPath, dec.buf, {
+          contentType: dec.mime,
+          upsert: true,
+        });
+        if (upErr) {
+          return sendJson(res, 500, { ok: false, error: upErr.message });
+        }
+        const { data: pub } = sb.storage.from(bucket).getPublicUrl(shotPath);
+        return sendJson(res, 200, { ok: true, id: shotId, photoUrl: pub.publicUrl });
+      }
+
       const stripDataUrl = typeof body.stripDataUrl === 'string' ? body.stripDataUrl : '';
       const decodedStrip = decodeDataUrl(stripDataUrl);
       if (!decodedStrip) {

@@ -871,7 +871,11 @@ export function App() {
         }
       } else if (msg.type === 'photo-captured' && msg.payload) {
         setPhoneConnected(true);
-        const photoPayload = msg.payload as { dataUrl?: string; triggerHostSnap?: boolean };
+        const photoPayload = msg.payload as {
+          photoUrl?: string;
+          dataUrl?: string;
+          triggerHostSnap?: boolean;
+        };
         const { activeStyleId: curStyle, aspectRatio: curRatio, photoCount: curCount } =
           studioMetaRef.current;
 
@@ -879,7 +883,6 @@ export function App() {
           setFlashActive(true);
           setTimeout(() => setFlashActive(false), 380);
           setPhotos((prev) => {
-            // If current frame is already full, start a fresh frame automatically!
             if (prev.length >= curCount) {
               return [shot];
             }
@@ -888,7 +891,7 @@ export function App() {
           appendToUserGallery([shot]);
         };
 
-        // Prefer HD host capture from live WebRTC / AI canvas ONLY when live video is actually playing
+        // 1. If Studio has live AI overlays on a live WebRTC feed, capture directly from Full HD+ AI Canvas
         if (
           photoPayload.triggerHostSnap &&
           captureSingleFrameRef.current &&
@@ -903,19 +906,20 @@ export function App() {
           }
         }
 
-        // Guaranteed fallback: use the compact <95KB snapshot sent directly from the phone
-        if (photoPayload.dataUrl) {
+        // 2. Otherwise use the crisp 2K/4K cloud photoUrl (or compact fallback dataUrl) directly from Phone!
+        const finalUrl = photoPayload.photoUrl || photoPayload.dataUrl;
+        if (finalUrl) {
           const now = new Date();
           const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(
             now.getMinutes()
           ).padStart(2, '0')}`;
           const incoming: CapturedPhoto = {
             id: `phone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            dataUrl: photoPayload.dataUrl,
+            dataUrl: finalUrl,
             timestamp,
             styleId: curStyle,
             aspectRatio: curRatio,
-            label: 'Ảnh Điện thoại',
+            label: photoPayload.photoUrl ? 'Ảnh Điện thoại 2K HD' : 'Ảnh Điện thoại',
           };
           appendIncomingShot(incoming);
         }
@@ -1157,11 +1161,11 @@ export function App() {
     const outCanvas = virtualBgCanvasRef.current;
     if (outCanvas) {
       const ratioMap: Record<AspectRatio, [number, number]> = {
-        '1:1': [1080, 1080],
-        '3:4': [960, 1280],
-        '4:3': [1280, 960],
-        '16:9': [1280, 720],
-        '9:16': [720, 1280],
+        '1:1': [1440, 1440],
+        '3:4': [1440, 1920],
+        '4:3': [1920, 1440],
+        '16:9': [1920, 1080],
+        '9:16': [1080, 1920],
       };
       const [cw, ch] = ratioMap[aspectRatio];
       outCanvas.width = cw;

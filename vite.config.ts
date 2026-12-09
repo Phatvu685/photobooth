@@ -413,6 +413,37 @@ function phoneBridgePlugin(): Plugin {
         if (parsed.pathname === '/api/share-album' && req.method === 'POST') {
           try {
             const body = await readJsonBody(req);
+
+            // Fast HD single-photo relay for Phone Camera -> Studio PC on local dev
+            if (body.mode === 'phone-shot' && typeof body.photoDataUrl === 'string') {
+              const dec = decodeDataUrl(body.photoDataUrl);
+              if (!dec) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ ok: false, error: 'Ảnh không hợp lệ.' }));
+                return;
+              }
+              const shotId = `PS-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+              sharedAlbums.set(shotId, {
+                id: shotId,
+                sessionName: 'Phone HD Shot',
+                templateName: 'Phone Camera',
+                createdAt: Date.now(),
+                stripBuf: dec.buf,
+                stripMime: dec.mime,
+                photos: [],
+              });
+              const baseUrl = getTunnelOrLanBaseUrl(req);
+              res.setHeader('Content-Type', 'application/json');
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  id: shotId,
+                  photoUrl: `${baseUrl}/api/share-album/${shotId}/image`,
+                })
+              );
+              return;
+            }
+
             const stripDataUrl = typeof body.stripDataUrl === 'string' ? body.stripDataUrl : '';
             const decodedStrip = decodeDataUrl(stripDataUrl);
             if (!decodedStrip) {
