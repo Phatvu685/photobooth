@@ -214,7 +214,43 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     const cropX = (srcW - cropW) / 2;
     const cropY = (srcH - cropH) / 2;
 
-    // 1. Render crisp 2K/4K HD photo (up to 2400px, quality 0.93)
+    const curAi = syncedAiRef.current;
+    const studioHasLiveAi =
+      curAi.liveBeauty.enabled || curAi.virtualBgId !== 'off' || curAi.arFilterId !== 'off';
+
+    // Fast path when WebRTC is live & Studio has AI overlays: send instant <80KB trigger + fallback immediately (0ms upload wait!)
+    if (isRtcLive && studioHasLiveAi) {
+      const quickScale = Math.max(srcW, srcH) > 960 ? 960 / Math.max(srcW, srcH) : 1;
+      const qCanvas = document.createElement('canvas');
+      qCanvas.width = Math.round(srcW * quickScale);
+      qCanvas.height = Math.round(srcH * quickScale);
+      const qCtx = qCanvas.getContext('2d');
+      let quickFallback = '';
+      if (qCtx) {
+        if (facingMode === 'user') {
+          qCtx.translate(qCanvas.width, 0);
+          qCtx.scale(-1, 1);
+        }
+        qCtx.drawImage(sourceBitmap || video, cropX, cropY, cropW, cropH, 0, 0, qCanvas.width, qCanvas.height);
+        quickFallback = encodeForRealtime(qCanvas, 85000);
+      }
+      sourceBitmap?.close();
+
+      await postSignal('photo-captured', {
+        triggerHostSnap: true,
+        dataUrl: quickFallback || undefined,
+        width: qCanvas.width,
+        height: qCanvas.height,
+        ts: Date.now(),
+      });
+      setShotCount((c) => c + 1);
+      setZoomNotice('✓ Đã chụp & gửi lên Studio!');
+      window.setTimeout(() => setZoomNotice(null), 1500);
+      return;
+    }
+
+    // HD Cloud path: upload crisp 2K/4K photo (up to 2400px, quality 0.93)
+    setZoomNotice('⏳ Đang gửi ảnh HD lên Studio...');
     const hdScale = Math.max(srcW, srcH) > 2400 ? 2400 / Math.max(srcW, srcH) : 1;
     const hdCanvas = document.createElement('canvas');
     hdCanvas.width = Math.round(srcW * hdScale);
@@ -243,19 +279,13 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       const hdDataUrl = hdCanvas.toDataURL('image/jpeg', 0.93);
       hdPhotoUrl = await uploadHdPhoneShot(hdDataUrl);
       if (!hdPhotoUrl) {
-        fallbackDataUrl = encodeForRealtime(hdCanvas, 95000);
+        fallbackDataUrl = encodeForRealtime(hdCanvas, 85000);
       }
     }
     sourceBitmap?.close();
 
-    const curAi = syncedAiRef.current;
-    const studioHasLiveAi =
-      curAi.liveBeauty.enabled || curAi.virtualBgId !== 'off' || curAi.arFilterId !== 'off';
-
     await postSignal('photo-captured', {
-      // Only snap from PC AI Canvas when Studio actually has live AI overlays on a live WebRTC feed;
-      // otherwise Studio saves the exact 2K/4K crystal-clear iPhone/Android cloud photo!
-      triggerHostSnap: isRtcLive && studioHasLiveAi,
+      triggerHostSnap: false,
       photoUrl: hdPhotoUrl || undefined,
       dataUrl: fallbackDataUrl || undefined,
       width: hdCanvas.width,
@@ -338,19 +368,29 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     [postSignal]
   );
 
-  // Start camera & WebRTC offer to Studio Desktop
+  // Start camera & WebRTC offer to Studio Desktop (uses seamless replaceTrack when switching Front <-> Rear!)
   useEffect(() => {
     let cancelled = false;
 
     async function initCameraAndRtc() {
-      setStatus('starting');
+      const existingPc = pcRef.current;
+      const canHotSwapTrack =
+        existingPc &&
+        (existingPc.connectionState === 'connected' ||
+          existingPc.iceConnectionState === 'connected' ||
+          existingPc.iceConnectionState === 'completed');
+
+      if (!canHotSwapTrack) {
+        setStatus('starting');
+      }
       setErrorMsg(null);
 
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (pcRef.current) {
-        pcRef.current.close();
+      if (!canHotSwapTrack && existingPc) {
+        existingPc.close();
+        pcRef.current = null;
       }
 
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -447,6 +487,27 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+
+        // Seamless Hot-Swap: if WebRTC is already connected, replace the video track in-place (<100ms, zero disconnect!)
+        if (canHotSwapTrack && existingPc && primaryTrack) {
+          const videoSender = existingPc.getSenders().find((s) => s.track?.kind === 'video');
+          if (videoSender) {
+            try {
+              await videoSender.replaceTrack(primaryTrack);
+              setStatus('connected');
+              await postSignal('hello', {
+                deviceLabel:
+                  facingMode === 'environment' ? 'Camera Sau Điện thoại' : 'Camera Trước Điện thoại',
+              });
+              return;
+            } catch {
+              // Fall through to full renegotiation if replaceTrack fails
+              existingPc.close();
+              pcRef.current = null;
+            }
+          }
         }
 
         setStatus('connecting');
@@ -508,14 +569,22 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
 
     return () => {
       cancelled = true;
+      // Only stop camera tracks on facingMode/lens switch — keep live WebRTC PeerConnection alive for instant replaceTrack!
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (pcRef.current) {
-        pcRef.current.close();
-      }
     };
   }, [facingMode, ultraWideMode, postSignal]);
+
+  // Close WebRTC PeerConnection cleanly only when leaving PhoneCameraPage
+  useEffect(() => {
+    return () => {
+      if (pcRef.current) {
+        pcRef.current.close();
+        pcRef.current = null;
+      }
+    };
+  }, []);
 
   // Subscribe to Supabase Realtime + WebRTC signaling from Studio Desktop
   const snapRef = useRef(snapAndSendPhoto);

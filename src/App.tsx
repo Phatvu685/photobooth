@@ -839,6 +839,7 @@ export function App() {
             setIsLiveView(true);
             if (videoRef.current) {
               videoRef.current.srcObject = remoteStream;
+              videoRef.current.play().catch(() => {});
             }
           }
         };
