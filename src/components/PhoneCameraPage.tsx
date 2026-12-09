@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 
 import {
+  boostSdpBitrate,
   connectPhoneRoom,
   RTC_CONFIG,
   type PhoneBridgeSignal,
@@ -78,6 +79,9 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
   const [hwZoomActive, setHwZoomActive] = useState(false);
   const [zoomNotice, setZoomNotice] = useState<string | null>(null);
   const zoomRef = useRef<number>(1);
+  const isSnappingRef = useRef<boolean>(false);
+  const facingModeRef = useRef<'environment' | 'user'>('environment');
+  facingModeRef.current = facingMode;
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const [showZoomBadge, setShowZoomBadge] = useState(false);
@@ -175,127 +179,94 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
     }
   };
 
-  // Capture crisp HD/2K photo from phone and send reliably to Studio Desktop (works 100% on iPhone 14 Pro Max & all phones!)
+  // Instant Two-Stage Shutter: shows photo on Studio PC in <200ms AND upgrades to 2K HD in background!
   const snapAndSendPhoto = useCallback(async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
 
+    isSnappingRef.current = true;
     setFlash(true);
-    setTimeout(() => setFlash(false), 320);
+    setTimeout(() => setFlash(false), 260);
 
-    const isRtcLive =
-      pcRef.current?.connectionState === 'connected' ||
-      pcRef.current?.iceConnectionState === 'connected' ||
-      pcRef.current?.iceConnectionState === 'completed';
-
-    // Prefer native hardware still capture (12MP–48MP on iPhone/Android) when supported!
-    let sourceBitmap: ImageBitmap | null = null;
     try {
-      const track = streamRef.current?.getVideoTracks()?.[0];
-      const ImageCaptureCtor = (
-        window as unknown as {
-          ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> };
-        }
-      ).ImageCapture;
-      if (track && ImageCaptureCtor) {
-        const ic = new ImageCaptureCtor(track);
-        const photoBlob = await ic.takePhoto();
-        sourceBitmap = await createImageBitmap(photoBlob);
-      }
-    } catch {
-      sourceBitmap = null;
-    }
+      const isRtcLive =
+        pcRef.current?.connectionState === 'connected' ||
+        pcRef.current?.iceConnectionState === 'connected' ||
+        pcRef.current?.iceConnectionState === 'completed';
 
-    const srcW = sourceBitmap ? sourceBitmap.width : video.videoWidth || 1920;
-    const srcH = sourceBitmap ? sourceBitmap.height : video.videoHeight || 1080;
-    const z = Math.max(1, zoomRef.current);
-    const cropW = srcW / z;
-    const cropH = srcH / z;
-    const cropX = (srcW - cropW) / 2;
-    const cropY = (srcH - cropH) / 2;
+      const srcW = video.videoWidth || 1920;
+      const srcH = video.videoHeight || 1080;
+      const z = Math.max(1, zoomRef.current);
+      const cropW = srcW / z;
+      const cropH = srcH / z;
+      const cropX = (srcW - cropW) / 2;
+      const cropY = (srcH - cropH) / 2;
+      const curFacing = facingModeRef.current;
 
-    const curAi = syncedAiRef.current;
-    const studioHasLiveAi =
-      curAi.liveBeauty.enabled || curAi.virtualBgId !== 'off' || curAi.arFilterId !== 'off';
-
-    // Fast path when WebRTC is live & Studio has AI overlays: send instant <80KB trigger + fallback immediately (0ms upload wait!)
-    if (isRtcLive && studioHasLiveAi) {
+      // Stage 1 (INSTANT < 150ms): send crisp quick snapshot + triggerHostSnap immediately so PC updates right away!
+      const shotUid = `phone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const quickScale = Math.max(srcW, srcH) > 960 ? 960 / Math.max(srcW, srcH) : 1;
       const qCanvas = document.createElement('canvas');
       qCanvas.width = Math.round(srcW * quickScale);
       qCanvas.height = Math.round(srcH * quickScale);
       const qCtx = qCanvas.getContext('2d');
-      let quickFallback = '';
+      let quickDataUrl = '';
       if (qCtx) {
-        if (facingMode === 'user') {
+        qCtx.imageSmoothingEnabled = true;
+        qCtx.imageSmoothingQuality = 'high';
+        if (curFacing === 'user') {
           qCtx.translate(qCanvas.width, 0);
           qCtx.scale(-1, 1);
         }
-        qCtx.drawImage(sourceBitmap || video, cropX, cropY, cropW, cropH, 0, 0, qCanvas.width, qCanvas.height);
-        quickFallback = encodeForRealtime(qCanvas, 85000);
+        qCtx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, qCanvas.width, qCanvas.height);
+        quickDataUrl = encodeForRealtime(qCanvas, 90000);
       }
-      sourceBitmap?.close();
+
+      const curAi = syncedAiRef.current;
+      const studioHasLiveAi =
+        curAi.liveBeauty.enabled || curAi.virtualBgId !== 'off' || curAi.arFilterId !== 'off';
 
       await postSignal('photo-captured', {
-        triggerHostSnap: true,
-        dataUrl: quickFallback || undefined,
+        shotUid,
+        triggerHostSnap: isRtcLive && studioHasLiveAi,
+        dataUrl: quickDataUrl || undefined,
         width: qCanvas.width,
         height: qCanvas.height,
         ts: Date.now(),
       });
       setShotCount((c) => c + 1);
-      setZoomNotice('✓ Đã chụp & gửi lên Studio!');
-      window.setTimeout(() => setZoomNotice(null), 1500);
-      return;
-    }
+      setZoomNotice('✓ Đã chụp lên Studio!');
+      window.setTimeout(() => setZoomNotice(null), 1300);
 
-    // HD Cloud path: upload crisp 2K/4K photo (up to 2400px, quality 0.93)
-    setZoomNotice('⏳ Đang gửi ảnh HD lên Studio...');
-    const hdScale = Math.max(srcW, srcH) > 2400 ? 2400 / Math.max(srcW, srcH) : 1;
-    const hdCanvas = document.createElement('canvas');
-    hdCanvas.width = Math.round(srcW * hdScale);
-    hdCanvas.height = Math.round(srcH * hdScale);
-    const hdCtx = hdCanvas.getContext('2d');
-    let hdPhotoUrl: string | null = null;
-    let fallbackDataUrl = '';
-    if (hdCtx) {
-      hdCtx.imageSmoothingEnabled = true;
-      hdCtx.imageSmoothingQuality = 'high';
-      if (facingMode === 'user') {
-        hdCtx.translate(hdCanvas.width, 0);
-        hdCtx.scale(-1, 1);
+      // Stage 2 (Background HD Upgrade): when Studio isn't using PC AI Canvas, silently upgrade to 2K HD in background!
+      if (!(isRtcLive && studioHasLiveAi)) {
+        const hdScale = Math.max(srcW, srcH) > 2048 ? 2048 / Math.max(srcW, srcH) : 1;
+        const hdCanvas = document.createElement('canvas');
+        hdCanvas.width = Math.round(srcW * hdScale);
+        hdCanvas.height = Math.round(srcH * hdScale);
+        const hdCtx = hdCanvas.getContext('2d');
+        if (hdCtx) {
+          hdCtx.imageSmoothingEnabled = true;
+          hdCtx.imageSmoothingQuality = 'high';
+          if (curFacing === 'user') {
+            hdCtx.translate(hdCanvas.width, 0);
+            hdCtx.scale(-1, 1);
+          }
+          hdCtx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, hdCanvas.width, hdCanvas.height);
+          const hdDataUrl = hdCanvas.toDataURL('image/jpeg', 0.92);
+          void uploadHdPhoneShot(hdDataUrl).then((hdUrl) => {
+            if (hdUrl) {
+              void postSignal('photo-upgrade', { shotUid, photoUrl: hdUrl });
+            }
+          });
+        }
       }
-      hdCtx.drawImage(
-        sourceBitmap || video,
-        cropX,
-        cropY,
-        cropW,
-        cropH,
-        0,
-        0,
-        hdCanvas.width,
-        hdCanvas.height
-      );
-      const hdDataUrl = hdCanvas.toDataURL('image/jpeg', 0.93);
-      hdPhotoUrl = await uploadHdPhoneShot(hdDataUrl);
-      if (!hdPhotoUrl) {
-        fallbackDataUrl = encodeForRealtime(hdCanvas, 85000);
-      }
+    } finally {
+      window.setTimeout(() => {
+        isSnappingRef.current = false;
+      }, 300);
     }
-    sourceBitmap?.close();
-
-    await postSignal('photo-captured', {
-      triggerHostSnap: false,
-      photoUrl: hdPhotoUrl || undefined,
-      dataUrl: fallbackDataUrl || undefined,
-      width: hdCanvas.width,
-      height: hdCanvas.height,
-      ts: Date.now(),
-    });
-    setShotCount((c) => c + 1);
-    setZoomNotice(hdPhotoUrl ? '✓ Đã gửi ảnh HD sắc nét lên Studio!' : '✓ Đã gửi ảnh lên Studio Web!');
-    window.setTimeout(() => setZoomNotice(null), 1600);
-  }, [facingMode, postSignal]);
+  }, [postSignal]);
 
   // Trigger the phone's NATIVE Camera app directly (iPhone Camera / Android Camera)
   const openNativeCameraApp = useCallback(() => {
@@ -550,9 +521,13 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
         };
 
         const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
+        const boostedOffer: RTCSessionDescriptionInit = {
+          type: offer.type,
+          sdp: offer.sdp ? boostSdpBitrate(offer.sdp, 8000) : offer.sdp,
+        };
+        await pc.setLocalDescription(boostedOffer);
         await postSignal('offer', {
-          sdp: offer,
+          sdp: boostedOffer,
           deviceLabel: facingMode === 'environment' ? 'Camera Sau Điện thoại' : 'Camera Trước Điện thoại',
         });
       } catch {
@@ -664,16 +639,16 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       conn.close();
       if (roomConnRef.current === conn) roomConnRef.current = null;
     };
-  }, [roomId, facingMode]);
+  }, [roomId]);
 
-  // Stream lightweight live preview frames over Realtime whenever WebRTC P2P isn't connected yet
+  // Stream crisp preview frames ONLY when WebRTC P2P isn't connected yet (pauses during shutter so shutter is instant!)
   useEffect(() => {
     let cancelled = false;
     let sending = false;
     const canvas = document.createElement('canvas');
 
     const pushPreviewFrame = async () => {
-      if (cancelled || sending) return;
+      if (cancelled || sending || isSnappingRef.current) return;
       if (pcRef.current?.connectionState === 'connected') return;
 
       const video = videoRef.current;
@@ -681,7 +656,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
 
       sending = true;
       try {
-        const targetW = Math.min(480, video.videoWidth);
+        const targetW = Math.min(860, video.videoWidth);
         const targetH = Math.round((video.videoHeight / video.videoWidth) * targetW);
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
@@ -695,19 +670,19 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
           const cropX = (video.videoWidth - cropW) / 2;
           const cropY = (video.videoHeight - cropH) / 2;
           ctx.save();
-          if (facingMode === 'user') {
+          if (facingModeRef.current === 'user') {
             ctx.translate(targetW, 0);
             ctx.scale(-1, 1);
           }
           ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
           ctx.restore();
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
-          if (!cancelled && roomConnRef.current) {
+          const dataUrl = encodeForRealtime(canvas, 68000);
+          if (!cancelled && !isSnappingRef.current && roomConnRef.current) {
             await roomConnRef.current.send('preview-frame', {
               dataUrl,
               deviceLabel:
-                facingMode === 'environment'
+                facingModeRef.current === 'environment'
                   ? 'Camera Sau Điện thoại'
                   : 'Camera Trước Điện thoại',
             });
@@ -721,7 +696,7 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
       }
     };
 
-    const timer = window.setInterval(pushPreviewFrame, 240);
+    const timer = window.setInterval(pushPreviewFrame, 320);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

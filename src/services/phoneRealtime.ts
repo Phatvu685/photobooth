@@ -12,6 +12,7 @@ export interface PhoneBridgeSignal {
     | 'ice'
     | 'capture-request'
     | 'photo-captured'
+    | 'photo-upgrade'
     | 'preview-frame'
     | 'set-zoom'
     | 'studio-meta';
@@ -30,8 +31,33 @@ export const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    // Public OpenRelay TURN servers so iPhone 5G/4G <-> PC Wi-Fi connects directly at Full HD WebRTC!
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
+  iceCandidatePoolSize: 4,
 };
+
+/**
+ * Inject high-bitrate hint into WebRTC SDP so iOS Safari & Chrome lock at crisp Full HD instead of 480p.
+ */
+export function boostSdpBitrate(sdp: string, kbps = 8000): string {
+  if (!sdp || sdp.includes('b=AS:')) return sdp;
+  return sdp.replace(/(m=video [^\r\n]+\r\n)/, `$1b=AS:${kbps}\r\nb=TIAS:${kbps * 1000}\r\n`);
+}
 
 /**
  * Subscribe to a Phone <-> Studio pairing room.

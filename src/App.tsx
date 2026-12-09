@@ -64,6 +64,7 @@ import {
   type SavedPhotostrip,
 } from './data/userVaultStore';
 import {
+  boostSdpBitrate,
   connectPhoneRoom,
   RTC_CONFIG,
   type PhoneBridgeSignal,
@@ -857,8 +858,12 @@ export function App() {
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(offerPayload.sdp));
           const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await conn.send('answer', answer);
+          const boostedAnswer: RTCSessionDescriptionInit = {
+            type: answer.type,
+            sdp: answer.sdp ? boostSdpBitrate(answer.sdp, 8000) : answer.sdp,
+          };
+          await pc.setLocalDescription(boostedAnswer);
+          await conn.send('answer', boostedAnswer);
         } catch {
           // ignore race condition
         }
@@ -873,6 +878,7 @@ export function App() {
       } else if (msg.type === 'photo-captured' && msg.payload) {
         setPhoneConnected(true);
         const photoPayload = msg.payload as {
+          shotUid?: string;
           photoUrl?: string;
           dataUrl?: string;
           triggerHostSnap?: boolean;
@@ -902,12 +908,15 @@ export function App() {
         ) {
           const snapped = captureSingleFrameRef.current();
           if (snapped?.dataUrl) {
-            appendIncomingShot(snapped);
+            appendIncomingShot({
+              ...snapped,
+              id: photoPayload.shotUid || snapped.id,
+            });
             return;
           }
         }
 
-        // 2. Otherwise use the crisp 2K/4K cloud photoUrl (or compact fallback dataUrl) directly from Phone!
+        // 2. Otherwise immediately show the instant snapshot (or 2K photoUrl) directly from Phone!
         const finalUrl = photoPayload.photoUrl || photoPayload.dataUrl;
         if (finalUrl) {
           const now = new Date();
@@ -915,7 +924,7 @@ export function App() {
             now.getMinutes()
           ).padStart(2, '0')}`;
           const incoming: CapturedPhoto = {
-            id: `phone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: photoPayload.shotUid || `phone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             dataUrl: finalUrl,
             timestamp,
             styleId: curStyle,
@@ -923,6 +932,17 @@ export function App() {
             label: photoPayload.photoUrl ? 'Ảnh Điện thoại 2K HD' : 'Ảnh Điện thoại',
           };
           appendIncomingShot(incoming);
+        }
+      } else if (msg.type === 'photo-upgrade' && msg.payload) {
+        // Silent background upgrade from instant preview snapshot -> crisp 2K HD cloud photo!
+        const up = msg.payload as { shotUid?: string; photoUrl?: string };
+        if (up.shotUid && up.photoUrl) {
+          setPhotos((prev) =>
+            prev.map((p) => (p.id === up.shotUid ? { ...p, dataUrl: up.photoUrl!, label: 'Ảnh Điện thoại 2K HD' } : p))
+          );
+          setUserGallery((prev) =>
+            prev.map((p) => (p.id === up.shotUid ? { ...p, dataUrl: up.photoUrl!, label: 'Ảnh Điện thoại 2K HD' } : p))
+          );
         }
       }
     });
