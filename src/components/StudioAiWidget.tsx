@@ -38,6 +38,10 @@ interface StudioAiWidgetProps {
   arFilterId: ArFaceFilterId;
   onChangeArFilter: (id: ArFaceFilterId) => void;
   arFilterLoading?: boolean;
+  arUserScale: number;
+  arUserOffsetY: number;
+  onChangeArUserScale: (v: number) => void;
+  onChangeArUserOffsetY: (v: number) => void;
   onCaptureLiveFrameForAi?: () => string | null;
   onUpdatePhoto: (id: string, nextDataUrl: string) => void;
 }
@@ -53,6 +57,10 @@ export const StudioAiWidget: React.FC<StudioAiWidgetProps> = ({
   arFilterId,
   onChangeArFilter,
   arFilterLoading = false,
+  arUserScale,
+  arUserOffsetY,
+  onChangeArUserScale,
+  onChangeArUserOffsetY,
   onCaptureLiveFrameForAi,
   onUpdatePhoto,
 }) => {
@@ -601,6 +609,41 @@ export const StudioAiWidget: React.FC<StudioAiWidgetProps> = ({
                 </span>
               )}
             </button>
+
+            {arFilterId !== 'off' && (
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-white border border-[#EC72A8]/18 p-2">
+                <div>
+                  <label className="flex items-center justify-between text-[9.5px] font-bold text-[#6E495D]">
+                    <span>Cỡ icon</span>
+                    <span className="text-[#EC65A9]">{Math.round(arUserScale * 100)}%</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={60}
+                    max={150}
+                    value={Math.round(arUserScale * 100)}
+                    onChange={(e) => onChangeArUserScale(Number(e.target.value) / 100)}
+                    className="w-full accent-[#EC65A9] h-1 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center justify-between text-[9.5px] font-bold text-[#6E495D]">
+                    <span>Lên / Xuống</span>
+                    <span className="text-[#EC65A9]">
+                      {arUserOffsetY === 0 ? 'Chuẩn' : `${arUserOffsetY > 0 ? '+' : ''}${Math.round(arUserOffsetY * 100)}%`}
+                    </span>
+                  </label>
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    value={Math.round(arUserOffsetY * 100)}
+                    onChange={(e) => onChangeArUserOffsetY(Number(e.target.value) / 100)}
+                    className="w-full accent-[#EC65A9] h-1 cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-1.5 max-h-[215px] overflow-y-auto pr-0.5">
               {activeArFilters.map((item) => {

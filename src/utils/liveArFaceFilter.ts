@@ -54,9 +54,6 @@ function traceContour(
   ctx.closePath();
 }
 
-const LEFT_UNDER_EYE_IDX = [33, 7, 163, 144, 145, 153, 154, 155, 133];
-const RIGHT_UNDER_EYE_IDX = [263, 249, 390, 373, 374, 380, 381, 382, 362];
-
 /**
  * Fast localized V-line face slimming warp (inverse radial pinch on jaw/cheek contour ONLY).
  * Operates strictly on a tight cropped face bounding box (< 2ms/frame) so background stays untouched.
@@ -262,36 +259,8 @@ export function applyAiFaceOnlyBeautyOnCanvas(params: {
 
       ctx.save();
       ctx.globalCompositeOperation = 'lighten';
-      ctx.globalAlpha = Math.min(0.68, blemishConceal * 0.72);
+      ctx.globalAlpha = Math.min(0.55, blemishConceal * 0.58);
       ctx.drawImage(scratch.fxCanvas, 0, 0);
-      ctx.restore();
-
-      // Under-eye dark-circle brightening crescents
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      const underAlpha = Math.min(0.24, blemishConceal * 0.24);
-      for (const lm of faces) {
-        const pt = (idx: number) => mapPoint(lm[idx].x, lm[idx].y, vw, vh, outW, outH, mirrored, zoom);
-        const eyeDist = Math.hypot(pt(263).x - pt(33).x, pt(263).y - pt(33).y);
-        const dropY = eyeDist * 0.13;
-        const thickness = Math.max(4, eyeDist * 0.12);
-        for (const arcIdx of [LEFT_UNDER_EYE_IDX, RIGHT_UNDER_EYE_IDX]) {
-          ctx.beginPath();
-          const p0 = pt(arcIdx[0]);
-          ctx.moveTo(p0.x, p0.y + dropY);
-          for (let i = 1; i < arcIdx.length; i++) {
-            const pi = pt(arcIdx[i]);
-            ctx.lineTo(pi.x, pi.y + dropY);
-          }
-          ctx.strokeStyle = `rgba(255, 240, 232, ${underAlpha.toFixed(3)})`;
-          ctx.lineWidth = thickness;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.filter = `blur(${Math.max(4, Math.round(thickness * 0.75))}px)`;
-          ctx.stroke();
-        }
-      }
-      ctx.filter = 'none';
       ctx.restore();
     }
 
@@ -522,6 +491,8 @@ export function drawArFaceFiltersOnCanvas(params: {
     anchor?: 'head_top' | 'eyes' | 'cheeks' | 'cheeks_pair' | 'nose' | 'full_face';
     scale?: number;
   };
+  userScale?: number;   // live user fine-tune multiplier (0.6..1.5, default 1)
+  userOffsetY?: number; // live user vertical shift in fraction of faceH (-0.4..0.4, default 0)
   mirrored: boolean;
   zoom: number;
   timestampMs: number;
@@ -533,6 +504,8 @@ export function drawArFaceFiltersOnCanvas(params: {
     landmarker,
     filterId,
     customSticker,
+    userScale = 1,
+    userOffsetY = 0,
     mirrored,
     zoom,
     timestampMs,
@@ -570,6 +543,8 @@ export function drawArFaceFiltersOnCanvas(params: {
     const pBridge = pt(168);
     const pLeftCheek = pt(116);
     const pRightCheek = pt(345);
+    const pLeftTemple = pt(234);
+    const pRightTemple = pt(454);
 
     // Ensure eye order is left-to-right in screen space after mirror
     const eyeL = pLeftEye.x < pRightEye.x ? pLeftEye : pRightEye;
@@ -581,11 +556,13 @@ export function drawArFaceFiltersOnCanvas(params: {
     const eyeDy = eyeR.y - eyeL.y;
     const eyeDist = Math.hypot(eyeDx, eyeDy);
     const angle = Math.atan2(eyeDy, eyeDx);
+    const faceW = Math.max(eyeDist * 1.32, Math.hypot(pRightTemple.x - pLeftTemple.x, pRightTemple.y - pLeftTemple.y));
     const faceH = Math.hypot(pChin.x - pForehead.x, pChin.y - pForehead.y);
 
-    // Estimated top-of-head center above forehead
-    const headTopX = pForehead.x + Math.sin(angle) * (faceH * 0.14);
-    const headTopY = pForehead.y - Math.cos(angle) * (faceH * 0.14);
+    // Hairline/top-of-head center hugging forehead closely (never floating far away!)
+    const headTopX = pForehead.x + Math.sin(angle) * (faceH * 0.05);
+    const headTopY = pForehead.y - Math.cos(angle) * (faceH * 0.05);
+    const yShiftPx = userOffsetY * faceH;
 
     ctx.save();
 
@@ -593,55 +570,73 @@ export function drawArFaceFiltersOnCanvas(params: {
       const img = getCachedArImage(customSticker.imageUrl);
       if (img) {
         const anchor = customSticker.anchor || 'head_top';
-        const mult = customSticker.scale || 1.25;
+        const mult = (customSticker.scale || 1.0) * userScale;
         const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+
         if (anchor === 'eyes') {
+          // Glasses: span temple-to-temple naturally (~0.98 * faceW)
           const cx = (eyeL.x + eyeR.x) / 2;
           const cy = (eyeL.y + eyeR.y) / 2;
-          const drawW = eyeDist * 1.9 * mult;
-          const drawH = drawW / aspect;
+          let drawW = faceW * 0.98 * mult;
+          let drawH = drawW / aspect;
+          const maxH = faceH * 0.56 * userScale;
+          if (drawH > maxH) {
+            drawH = maxH;
+            drawW = drawH * aspect;
+          }
           ctx.translate(cx, cy);
           ctx.rotate(angle);
-          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.drawImage(img, -drawW / 2, -drawH / 2 + yShiftPx, drawW, drawH);
         } else if (anchor === 'nose') {
-          const drawW = eyeDist * 1.35 * mult;
+          const drawW = faceW * 0.72 * mult;
           const drawH = drawW / aspect;
           ctx.translate(pNose.x, pNose.y);
           ctx.rotate(angle);
-          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.drawImage(img, -drawW / 2, -drawH / 2 + yShiftPx, drawW, drawH);
         } else if (anchor === 'cheeks_pair') {
           const cx = (cheekL.x + cheekR.x) / 2;
-          const cy = (cheekL.y + cheekR.y) / 2 + eyeDist * 0.05;
-          const drawW = eyeDist * 1.85 * mult;
+          const cy = (cheekL.y + cheekR.y) / 2 + faceH * 0.02;
+          const drawW = faceW * 0.84 * mult;
           const drawH = drawW / aspect;
           ctx.translate(cx, cy);
           ctx.rotate(angle);
-          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.drawImage(img, -drawW / 2, -drawH / 2 + yShiftPx, drawW, drawH);
         } else if (anchor === 'full_face') {
+          // Complete ear + glasses/whiskers sets: center on upper nose bridge & clamp height cleanly
           const cx = (eyeL.x + eyeR.x) / 2;
-          const cy = (pForehead.y + pNose.y) / 2 - faceH * 0.1;
-          const drawW = eyeDist * 2.15 * mult;
-          const drawH = drawW / aspect;
+          const cy = pBridge.y - faceH * 0.05;
+          let drawW = faceW * 1.12 * mult;
+          let drawH = drawW / aspect;
+          const maxH = faceH * 1.28 * userScale;
+          if (drawH > maxH) {
+            drawH = maxH;
+            drawW = drawH * aspect;
+          }
           ctx.translate(cx, cy);
           ctx.rotate(angle);
-          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.drawImage(img, -drawW / 2, -drawH / 2 + yShiftPx, drawW, drawH);
         } else if (anchor === 'cheeks') {
-          const drawW = eyeDist * 0.55 * mult;
+          const drawW = faceW * 0.28 * mult;
           const drawH = drawW / aspect;
           for (const ck of [cheekL, cheekR]) {
             ctx.save();
             ctx.translate(ck.x, ck.y);
             ctx.rotate(angle);
-            ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+            ctx.drawImage(img, -drawW / 2, -drawH / 2 + yShiftPx, drawW, drawH);
             ctx.restore();
           }
         } else {
-          // head_top (ears / crown / bow / hat / sitting bunny)
-          const drawW = eyeDist * 1.65 * mult;
-          const drawH = drawW / aspect;
+          // head_top (ears / horns / crown / sitting bunny): rest right on top of hairline!
+          let drawW = faceW * 0.96 * mult;
+          let drawH = drawW / aspect;
+          const maxH = faceH * 0.85 * userScale;
+          if (drawH > maxH) {
+            drawH = maxH;
+            drawW = drawH * aspect;
+          }
           ctx.translate(headTopX, headTopY);
           ctx.rotate(angle);
-          ctx.drawImage(img, -drawW / 2, -drawH * 0.78, drawW, drawH);
+          ctx.drawImage(img, -drawW / 2, -drawH * 0.82 + yShiftPx, drawW, drawH);
         }
       }
     } else if (filterId === 'bunny') {

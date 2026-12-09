@@ -187,6 +187,10 @@ export function App() {
   const [virtualBgLoading, setVirtualBgLoading] = useState(false);
   const [arFilterId, setArFilterId] = useState<ArFaceFilterId>('off');
   const [arFilterLoading, setArFilterLoading] = useState(false);
+  const [arUserScale, setArUserScale] = useState(1);
+  const [arUserOffsetY, setArUserOffsetY] = useState(0);
+  const arUserTuneRef = useRef({ scale: 1, offsetY: 0 });
+  arUserTuneRef.current = { scale: arUserScale, offsetY: arUserOffsetY };
   const virtualBgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [virtualBgStream, setVirtualBgStream] = useState<MediaStream | null>(null);
 
@@ -510,6 +514,8 @@ export function App() {
           : null,
         arFilterId,
         arFilterLabel: arRec?.label || '',
+        arUserScale,
+        arUserOffsetY,
         arCustomSticker: arRec?.customImageUrl
           ? {
               imageUrl: arRec.customImageUrl,
@@ -519,7 +525,7 @@ export function App() {
           : null,
       })
       .catch(() => {});
-  }, [aspectRatio, liveBeauty, virtualBgId, arFilterId, phoneConnected]);
+  }, [aspectRatio, liveBeauty, virtualBgId, arFilterId, arUserScale, arUserOffsetY, phoneConnected]);
 
   const activeStyle = useMemo(
     () => STYLE_PRESETS.find((s) => s.id === activeStyleId) ?? STYLE_PRESETS[0],
@@ -1255,6 +1261,8 @@ export function App() {
                 landmarker,
                 filterId: arFilterId,
                 customSticker,
+                userScale: arUserTuneRef.current.scale,
+                userOffsetY: arUserTuneRef.current.offsetY,
                 mirrored,
                 zoom: cameraZoom,
                 timestampMs: ts,
@@ -1703,8 +1711,16 @@ export function App() {
                   onChangeVirtualBg={setVirtualBgId}
                   virtualBgLoading={virtualBgLoading}
                   arFilterId={arFilterId}
-                  onChangeArFilter={setArFilterId}
+                  onChangeArFilter={(id) => {
+                    setArFilterId(id);
+                    setArUserScale(1);
+                    setArUserOffsetY(0);
+                  }}
                   arFilterLoading={arFilterLoading}
+                  arUserScale={arUserScale}
+                  arUserOffsetY={arUserOffsetY}
+                  onChangeArUserScale={setArUserScale}
+                  onChangeArUserOffsetY={setArUserOffsetY}
                   onCaptureLiveFrameForAi={captureLiveSnapshotForAi}
                   onUpdatePhoto={(id, nextDataUrl) =>
                     setPhotos((prev) =>

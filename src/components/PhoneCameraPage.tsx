@@ -40,6 +40,8 @@ interface SyncedStudioAiState {
   virtualBgTheme: VirtualBgTheme | null;
   arFilterId: ArFaceFilterId;
   arFilterLabel: string;
+  arUserScale?: number;
+  arUserOffsetY?: number;
   arCustomSticker: {
     imageUrl: string;
     anchor?: 'head_top' | 'eyes' | 'cheeks' | 'cheeks_pair' | 'nose' | 'full_face';
@@ -442,13 +444,17 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
           virtualBgTheme?: VirtualBgTheme | null;
           arFilterId?: ArFaceFilterId;
           arFilterLabel?: string;
+          arUserScale?: number;
+          arUserOffsetY?: number;
           arCustomSticker?: SyncedStudioAiState['arCustomSticker'];
         };
         if (meta.aspectRatio) setStudioAspectRatio(meta.aspectRatio);
         if (
           meta.liveBeauty !== undefined ||
           meta.virtualBgId !== undefined ||
-          meta.arFilterId !== undefined
+          meta.arFilterId !== undefined ||
+          meta.arUserScale !== undefined ||
+          meta.arUserOffsetY !== undefined
         ) {
           setSyncedAi((prev) => ({
             liveBeauty: meta.liveBeauty ?? prev.liveBeauty,
@@ -458,6 +464,8 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
             arFilterId: meta.arFilterId ?? prev.arFilterId,
             arFilterLabel:
               meta.arFilterLabel !== undefined ? meta.arFilterLabel : prev.arFilterLabel,
+            arUserScale: meta.arUserScale ?? prev.arUserScale ?? 1,
+            arUserOffsetY: meta.arUserOffsetY ?? prev.arUserOffsetY ?? 0,
             arCustomSticker:
               meta.arCustomSticker !== undefined ? meta.arCustomSticker : prev.arCustomSticker,
           }));
@@ -701,6 +709,8 @@ export const PhoneCameraPage: React.FC<PhoneCameraPageProps> = ({ roomId }) => {
               landmarker,
               filterId: cur.arFilterId,
               customSticker: cur.arCustomSticker || undefined,
+              userScale: cur.arUserScale ?? 1,
+              userOffsetY: cur.arUserOffsetY ?? 0,
               mirrored,
               zoom: digitalZoom,
               timestampMs: ts,
